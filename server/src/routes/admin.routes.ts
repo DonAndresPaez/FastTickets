@@ -4,7 +4,6 @@ import { clearAdminSessionCookie, setAdminSessionCookie } from "../auth/session"
 import { query, withTransaction } from "../db";
 import { requireAdmin } from "../middleware/requireAdmin";
 import type { Race, Ticket } from "../types/event";
-import { isNumberObject } from "util/types";
 
 // admins only log in, their accounts come from npm run db:seed-admins
 export const adminRouter = Router();
@@ -332,7 +331,7 @@ adminRouter.delete("/races/:id", requireAdmin, async (req, res, next) => {
     await withTransaction(async (client) => {
       // lock race so that tickets cant be added before deletion
       await client.query("SELECT * FROM race WHERE id = $1 FOR UPDATE", [raceID]);
-      
+
       await client.query('DELETE FROM tickets WHERE race_id = $1', [raceID]);
 
       const { rows: [race] } = await client.query(`DELETE FROM race WHERE id = $1 RETURNING id`, [raceID])
