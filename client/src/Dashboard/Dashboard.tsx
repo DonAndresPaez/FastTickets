@@ -9,7 +9,12 @@ import OrderHistory from '../Orders/OrderHistory'
 
 const MAX_CART_TICKETS = 30
 
-type View = 'races' | 'tickets' | 'cart' | 'confirmation' | 'orders'
+type View = 'races' | 'tickets' | 'cart' | 'confirmation' | 'orders' | 'favorites'
+
+interface Favorite extends Ticket {
+  race_name: string
+  city: string
+}
 
 interface DashboardProps {
   user: User
@@ -27,6 +32,11 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
   const [cartNotice, setCartNotice] = useState('')
   const [lastOrder, setLastOrder] = useState<CheckoutResponse | null>(null)
   const [ordersKey, setOrdersKey] = useState(0)
+  const [favorites, setFavorites] = useState<Favorite[]>([])
+  const [loadingFavorites, setLoadingFavorites] = useState(true)
+  const [favoriteError, setFavoriteError] = useState('')
+  const [savingFavorite, setSavingFavorite] = useState(false)
+  const [cartBack, setCartBack] = useState<View>('races')
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCityFilter, setSelectedCityFilter] = useState('all')
@@ -61,6 +71,55 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
       .then(setCartItems)
       .catch(() => undefined)
   }, [])
+
+  const loadFavorites = useCallback(async () => {
+    setLoadingFavorites(true)
+    setFavoriteError('')
+    try {
+      const { data } = await http.get<Favorite[]>('/favorites')
+      setFavorites(data)
+    } catch (err) {
+      setFavoriteError(getErrorMessage(err))
+    } finally {
+      setLoadingFavorites(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadFavorites()
+  }, [loadFavorites])
+
+  const toggleFavorite = async (ticket: Ticket) => {
+    setSavingFavorite(true)
+    setFavoriteError('')
+    try {
+      if (favorites.some((f) => f.id === ticket.id)) {
+        await http.delete(`/favorites/${ticket.id}`)
+        setFavorites((items) => items.filter((f) => f.id !== ticket.id))
+      } else {
+        await http.put(`/favorites/${ticket.id}`)
+        await loadFavorites()
+      }
+    } catch (err) {
+      setFavoriteError(getErrorMessage(err))
+    } finally {
+      setSavingFavorite(false)
+    }
+  }
+
+  const openFavorites = () => {
+    setView('favorites')
+    setRaceError('')
+    setCartNotice('')
+    setSortField(null)
+    setSortDirection(null)
+    if (!savingFavorite && !loadingFavorites) void loadFavorites()
+  }
+
+  const openCart = () => {
+    if (view !== 'cart') setCartBack(view)
+    setView('cart')
+  }
 
   const cartCount = cartItems.reduce((sum, item) => sum + item.quantity, 0)
 
@@ -105,6 +164,7 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
       setCartNotice(`Added ${quantity} ticket${quantity === 1 ? '' : 's'} (${ticket.section}) to your cart.`)
       setAddQuantities((q) => ({ ...q, [ticket.id]: 1 }))
       await refreshCart()
+      if (view === 'favorites' || favorites.some((f) => f.id === ticket.id)) await loadFavorites()
       if (selectedRace) await loadTickets(selectedRace, selectedDay, false)
     } catch (err) {
       setRaceError(getErrorMessage(err))
@@ -150,7 +210,9 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
 
   const leaveCart = () => {
     setRaceError('')
-    if (selectedRace) {
+    if (cartBack === 'favorites') {
+      openFavorites()
+    } else if (selectedRace) {
       setView('tickets')
       loadTickets(selectedRace, selectedDay, false)
     } else {
@@ -193,7 +255,7 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
   })
 
   const ticketSections = Array.from(new Set(tickets.map((t) => t.section)))
-  const filteredTickets = tickets.filter((ticket) => {
+  const filteredTickets: Ticket[] = view === 'favorites' ? favorites : tickets.filter((ticket) => {
     if (selectedSectionFilter === 'all') return true
     return ticket.section === selectedSectionFilter
   })
@@ -237,6 +299,14 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
               Credits: <strong className="text-white">${user.balance}</strong>
             </span>
             <button
+              onClick={openFavorites}
+              className={`font-bold py-1.5 px-3 rounded text-xs uppercase tracking-wider transition-colors border ${
+                view === 'favorites' ? 'border-white text-white' : 'border-zinc-600 text-zinc-200 hover:border-white hover:text-white'
+              }`}
+            >
+              My Favorites
+            </button>
+            <button
               onClick={openOrders}
               className={`font-bold py-1.5 px-3 rounded text-xs uppercase tracking-wider transition-colors border ${
                 view === 'orders' ? 'border-white text-white' : 'border-zinc-600 text-zinc-200 hover:border-white hover:text-white'
@@ -245,7 +315,7 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
               My Orders
             </button>
             <button
-              onClick={() => setView('cart')}
+              onClick={openCart}
               aria-label={`Cart, ${cartCount} ticket${cartCount === 1 ? '' : 's'}`}
               className={`flex items-center gap-1.5 font-bold py-1.5 px-3 rounded text-xs uppercase tracking-wider transition-colors border ${
                 view === 'cart' ? 'border-white text-white' : 'border-zinc-600 text-zinc-200 hover:border-white hover:text-white'
@@ -294,7 +364,7 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
             />
           ) : view === 'orders' ? (
             <OrderHistory key={ordersKey} onBrowse={goToRaces} />
-          ) : view === 'tickets' && selectedRace ? (
+          ) : (view === 'tickets' && selectedRace) || view === 'favorites' ? (
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <button
@@ -305,64 +375,77 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
                 </button>
               </div>
 
-              <div className="bg-white p-6 rounded-lg shadow-sm border border-zinc-200 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-[#e10600] bg-red-50 px-2.5 py-1 rounded">
-                      {selectedRace.city} Circuit
-                    </span>
-                    <h1 className="text-2xl font-extrabold uppercase tracking-wide text-zinc-900 mt-2">
-                      {selectedRace.race_name}
-                    </h1>
-                  </div>
-                  <div className="text-right text-sm text-zinc-600 bg-zinc-50 p-3 rounded border border-zinc-100">
-                    <div className="font-medium text-zinc-900">Race Weekend Dates</div>
-                    <div>
-                      {formatDate(selectedRace.start_date)} to {formatDate(selectedRace.end_date)}
+              {view === 'favorites' ? (
+                <div>
+                  <h1 className="text-3xl font-extrabold uppercase tracking-wide text-zinc-900">My Favorites</h1>
+                  <p className="text-sm text-zinc-600 mt-1">View your favorite ticket listings and add them to your cart.</p>
+                </div>
+              ) : selectedRace && (
+                <>
+                  <div className="bg-white p-6 rounded-lg shadow-sm border border-zinc-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <span className="text-xs font-bold uppercase tracking-wider text-[#e10600] bg-red-50 px-2.5 py-1 rounded">
+                          {selectedRace.city} Circuit
+                        </span>
+                        <h1 className="text-2xl font-extrabold uppercase tracking-wide text-zinc-900 mt-2">
+                          {selectedRace.race_name}
+                        </h1>
+                      </div>
+                      <div className="text-right text-sm text-zinc-600 bg-zinc-50 p-3 rounded border border-zinc-100">
+                        <div className="font-medium text-zinc-900">Race Weekend Dates</div>
+                        <div>
+                          {formatDate(selectedRace.start_date)} to {formatDate(selectedRace.end_date)}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              <div className="bg-white p-4 rounded-lg shadow-sm border border-zinc-200 flex flex-wrap gap-4 items-center justify-between">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-600 mb-1">Filter by Day</label>
-                    <select
-                      value={selectedDay}
-                      onChange={(e) => handleDayChange(e.target.value)}
-                      className="px-3 py-2 rounded border border-zinc-300 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-[#e10600]"
-                    >
-                      <option value="all">All Days</option>
-                      <option value={selectedRace.start_date}>{formatDate(selectedRace.start_date)} (Day 1)</option>
-                      {selectedRace.start_date !== selectedRace.end_date && (
-                        <option value={selectedRace.end_date}>{formatDate(selectedRace.end_date)} (Race Day / Final)</option>
-                      )}
-                    </select>
+                  <div className="bg-white p-4 rounded-lg shadow-sm border border-zinc-200 flex flex-wrap gap-4 items-center justify-between">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-600 mb-1">Filter by Day</label>
+                        <select
+                          value={selectedDay}
+                          onChange={(e) => handleDayChange(e.target.value)}
+                          className="px-3 py-2 rounded border border-zinc-300 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-[#e10600]"
+                        >
+                          <option value="all">All Days</option>
+                          <option value={selectedRace.start_date}>{formatDate(selectedRace.start_date)} (Day 1)</option>
+                          {selectedRace.start_date !== selectedRace.end_date && (
+                            <option value={selectedRace.end_date}>{formatDate(selectedRace.end_date)} (Race Day / Final)</option>
+                          )}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-600 mb-1">Filter by Section</label>
+                        <select
+                          value={selectedSectionFilter}
+                          onChange={(e) => setSelectedSectionFilter(e.target.value)}
+                          className="px-3 py-2 rounded border border-zinc-300 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-[#e10600]"
+                        >
+                          <option value="all">All Sections ({ticketSections.length})</option>
+                          {ticketSections.map((sec) => (
+                            <option key={sec} value={sec}>
+                              {sec}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="text-sm text-zinc-500 font-medium">
+                      Showing {sortedTickets.length} ticket listings
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-600 mb-1">Filter by Section</label>
-                    <select
-                      value={selectedSectionFilter}
-                      onChange={(e) => setSelectedSectionFilter(e.target.value)}
-                      className="px-3 py-2 rounded border border-zinc-300 text-sm bg-white focus:outline-none focus:ring-1 focus:ring-[#e10600]"
-                    >
-                      <option value="all">All Sections ({ticketSections.length})</option>
-                      {ticketSections.map((sec) => (
-                        <option key={sec} value={sec}>
-                          {sec}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
+                </>
+              )}
 
-                <div className="text-sm text-zinc-500 font-medium">
-                  Showing {sortedTickets.length} ticket listings
-                </div>
-              </div>
-
+              {favoriteError && (
+                <p role="alert" className="text-sm font-medium text-red-600">{favoriteError}</p>
+              )}
               {raceError && (
                 <p role="alert" className="text-sm font-medium text-red-600">
                   {raceError}
@@ -371,17 +454,17 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
               {cartNotice && (
                 <p className="text-sm font-medium text-green-700">
                   {cartNotice}{' '}
-                  <button onClick={() => setView('cart')} className="underline font-semibold hover:text-green-900">
+                  <button onClick={openCart} className="underline font-semibold hover:text-green-900">
                     View cart
                   </button>
                 </p>
               )}
 
-              {loadingTickets ? (
+              {(view === 'favorites' ? loadingFavorites : loadingTickets) ? (
                 <div className="text-center py-12 text-zinc-500 font-medium">Loading ticket listings...</div>
               ) : sortedTickets.length === 0 ? (
                 <div className="text-center py-12 bg-white rounded-lg border border-zinc-200 text-zinc-500">
-                  No ticket listings found matching your criteria.
+                  {view === 'favorites' ? 'No favorite tickets yet.' : 'No ticket listings found matching your criteria.'}
                 </div>
               ) : (
                 <div className="bg-white rounded-lg shadow-sm border border-zinc-200 overflow-hidden">
@@ -389,6 +472,8 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="bg-zinc-100 border-b border-zinc-200 text-xs font-bold uppercase tracking-wider text-zinc-700">
+                          <th className="py-3 px-4">Favorite</th>
+                          {view === 'favorites' && <th className="py-3 px-4">Race / City</th>}
                           <th className="py-3 px-4 cursor-pointer select-none hover:bg-zinc-200 transition-colors" onClick={() => handleSort('section')}>
                             <div className="flex items-center">
                               Section {renderSortIcon('section')}
@@ -414,6 +499,7 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
                               Price {renderSortIcon('price')}
                             </div>
                           </th>
+                          {view === 'favorites' && <th className="py-3 px-4">Location</th>}
                           <th className="py-3 px-4 text-right">Action</th>
                         </tr>
                       </thead>
@@ -421,14 +507,35 @@ export default function Dashboard({ user, onLogout, onBalanceChange }: Dashboard
                         {sortedTickets.map((ticket) => {
                           const maxQty = Math.min(ticket.quantity, MAX_CART_TICKETS - cartCount)
                           const qty = Math.min(addQuantities[ticket.id] ?? 1, Math.max(maxQty, 1))
+                          const isFavorite = favorites.some((f) => f.id === ticket.id)
                           const canAdd = maxQty >= 1 && addingTicketId === null
                           return (
                             <tr key={ticket.id} className="hover:bg-zinc-50 transition-colors">
+                              <td className="py-3 px-4">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleFavorite(ticket)}
+                                  disabled={loadingFavorites || savingFavorite}
+                                  aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                                  aria-pressed={isFavorite}
+                                  title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                                  className={`text-2xl leading-none transition-colors disabled:opacity-50 ${isFavorite ? 'text-amber-500' : 'text-zinc-400 hover:text-amber-500'}`}
+                                >
+                                  {isFavorite ? '★' : '☆'}
+                                </button>
+                              </td>
+                              {view === 'favorites' && (
+                                <td className="py-3 px-4 text-zinc-600">
+                                  {(ticket as Favorite).race_name}
+                                  <div className="text-xs text-zinc-500">{(ticket as Favorite).city}</div>
+                                </td>
+                              )}
                               <td className="py-3 px-4 font-semibold text-zinc-900">{ticket.section}</td>
                               <td className="py-3 px-4 text-zinc-600">{ticket.row ? `Row ${ticket.row}` : 'General Admission'}</td>
                               <td className="py-3 px-4 text-zinc-600">{formatDate(ticket.event_day)}</td>
                               <td className="py-3 px-4 text-zinc-600">{ticket.quantity}</td>
                               <td className="py-3 px-4 font-bold text-[#e10600]">${ticket.price}</td>
+                              {view === 'favorites' && <td className="py-3 px-4 text-zinc-600">{ticket.location}</td>}
                               <td className="py-3 px-4 text-right">
                                 <div className="flex items-center justify-end gap-2">
                                   <input

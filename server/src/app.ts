@@ -8,6 +8,7 @@ import { raceRouter } from "./routes/races.routes";
 import { cartRouter } from "./routes/cart.routes";
 import { checkoutRouter } from "./routes/checkout.routes";
 import { ordersRouter } from "./routes/orders.routes";
+import { favoritesRouter } from "./routes/favorites.routes";
 import { adminRouter } from "./routes/admin.routes";
 
 export function createApp(): express.Express {
@@ -25,6 +26,7 @@ export function createApp(): express.Express {
   app.use("/api/checkout", checkoutRouter);
   app.use("/api/orders", ordersRouter);
   app.use("/api/admin", adminRouter);
+  app.use("/api/favorites", favoritesRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });
