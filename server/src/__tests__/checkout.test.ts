@@ -129,18 +129,29 @@ describe("Checkout Tests", () => {
   });
 
   it("should still complete the order if the email fails", async () => {
-    vi.mocked(mailer.sendMail).mockRejectedValueOnce(new Error("smtp down"));
-    queueCheckout({
-      tickets: [ticket],
-      items: [{ ticket_id: 7, quantity: 1 }],
-      balance: "437.85",
-      order: { id: "11", total: "62.15" },
-    });
+    const error = new Error("smtp down");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const { res } = await checkout();
+    try {
+      vi.mocked(mailer.sendMail).mockRejectedValueOnce(error);
+      queueCheckout({
+        tickets: [ticket],
+        items: [{ ticket_id: 7, quantity: 1 }],
+        balance: "437.85",
+        order: { id: "11", total: "62.15" },
+      });
 
-    expect(res.statusCode).toBe(201);
-    expect(res._getJSONData().emailSent).toBe(false);
+      const { res } = await checkout();
+
+      expect(res.statusCode).toBe(201);
+      expect(res._getJSONData().emailSent).toBe(false);
+      expect(consoleError).toHaveBeenCalledWith(
+        "[checkout] Couldn't send the confirmation for order 11:",
+        error,
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("should reject the purchase when the user doesn't have enough credits", async () => {

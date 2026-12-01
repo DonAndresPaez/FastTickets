@@ -1,6 +1,7 @@
 import { useEffect, useState, type SubmitEvent } from 'react'
 import { http, getErrorMessage } from '../api/http'
 import Dashboard from '../Dashboard/Dashboard'
+import Admin from '../Admin/Admin'
 import type { User } from '../types'
 import './App.css'
 
@@ -132,6 +133,7 @@ function App() {
               <img src="../../public/logo.svg" width="130" alt="Logo" />
             </span>
           </div>
+          <a href="/admin" className="text-sm font-semibold text-zinc-300 hover:text-white">Admin Login</a>
         </header>
 
         {!pendingEmail && (
@@ -366,4 +368,6 @@ function App() {
   )
 }
 
-export default App
+export default function Root() {
+  return window.location.pathname.replace(/\/$/, '') === '/admin' ? <Admin /> : <App />
+}
